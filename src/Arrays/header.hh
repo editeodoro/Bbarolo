@@ -97,16 +97,16 @@ public:
     
     void setBitpix (int i) {bitpix = i;}
     void setDimAx (int i, long val) {dimAxes[i] = val;}
-    void setCrpix (int i, float val) {crpix[i]=val;}
-    void setCrval (int i, float val) {crval[i]=val;}
-    void setCdelt (int i, float val) {cdelt[i]=val;}
+    void setCrpix (int i, double val) {crpix[i]=val;}
+    void setCrval (int i, double val) {crval[i]=val;}
+    void setCdelt (int i, double val) {cdelt[i]=val;}
     void setDrval3 (double val) {drval3=val;}
     void setCrota  (double val);                         /// Set the rotation angle (degrees).
     bool saveWCSStruct (const struct wcsprm *wcsin);     /// Replace the WCS with a deep copy of wcsin.
     void setDunit3 (std::string s) {dunit3=s;}
-    void setBmaj  (float val) {bmaj = val;}
-    void setBmin  (float val) {bmin = val;}
-    void setBpa   (float val) {bpa = val;}
+    void setBmaj  (double val) {bmaj = val;}
+    void setBmin  (double val) {bmin = val;}
+    void setBpa   (double val) {bpa = val;}
     void setBeam  (float a, float b, float c) {bmaj=a; bmin=b; bpa=c; calcArea();}
     void setBzero (float val) {bzero = val;}
     void setBscale(float val) {bscale = val;}
