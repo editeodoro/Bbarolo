@@ -327,7 +327,7 @@ void MomentMap<T>::RMSMap (bool msk, float sncut, float level) {
 {
     bar.init(" Computing RMS map... ",xs*ys);
 #pragma omp for
-    for (size_t xy=0; xy<xs*ys; xy++) {
+    for (long long xy=0; xy<(long long)(xs*ys); xy++) {
         bar.update(xy+1);
         
         if (msk) {    // Calculating RMS map with previous knowledge of a mask
