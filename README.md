@@ -39,3 +39,26 @@ To install Python wrapper pyBBarolo:
 ````
 make pybbinst
 ````
+
+
+## Building the library with CMake
+
+CMake (3.20 or newer) builds the BBarolo library (`libbbarolo`, without the executable and the GUI):
+
+````
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+cmake --install build --config Release --prefix <install directory>
+````
+
+Options:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `BUILD_SHARED_LIBS` | `ON` | Shared library (`OFF`: static library). |
+| `BBAROLO_THROW_ON_ERROR` | `OFF` | Throw `bbarolo::Error` on fatal errors instead of terminating the process. |
+| `BBAROLO_USE_OPENMP` | `ON` | Multi-threading with OpenMP, if the compiler supports it. |
+
+If CFITSIO, WCSLIB or FFTW3 are not found in the default locations (or in `CMAKE_PREFIX_PATH`), give their
+directories with `CFITSIO_INCLUDE_DIR`, `CFITSIO_LIBRARY_DIR`, `WCSLIB_INCLUDE_DIR` (the parent directory of
+`wcslib/wcs.h`), `WCSLIB_LIBRARY_DIR`, `FFTW3_INCLUDE_DIR` and `FFTW3_LIBRARY_DIR`.
