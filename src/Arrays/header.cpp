@@ -440,7 +440,7 @@ bool Header::header_read (std::string fname) {
     }
     else specsys = dumstr;
     
-    if (fits_read_key_str (fptr, "REFERENCE", dumstr, comment, &status)) 
+    if (fits_read_key_str (fptr, "REFERENC", dumstr, comment, &status)) 
         reference = "";
     else reference = dumstr;
     
@@ -694,7 +694,7 @@ void Header::headwrite (fitsfile *fptr, short numDim, bool fullHead) {
     if (datamax!=0) fits_update_key_dbl(fptr, "DATAMAX", datamax, 10, com, &status);
     if (datamin!=0) fits_update_key_dbl(fptr, "DATAMIN", datamin, 10, com, &status);
     
-    if (reference!="") fits_update_key_str(fptr, "REFERENCE", reference.c_str(), com, &status);
+    if (reference!="") fits_update_key_str(fptr, "REFERENC", reference.c_str(), com, &status);
     //fits_update_key_flt(fptr, "BZERO", bzero, 12, com, &status);
     //fits_update_key_flt(fptr, "BSCALE", bscale, 12, com, &status);
     //fits_update_key_flt(fptr, "BLANK", blank, 12, com, &status);
