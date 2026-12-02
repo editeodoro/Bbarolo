@@ -92,6 +92,7 @@ public:
     std::string SpectralType() {return sptype;}
     std::string RaDeSys() {return radesys;}
     std::string SpecSys() {return specsys;}
+    std::string Reference() {return reference;}
     
     
     void setBitpix (int i) {bitpix = i;}
@@ -127,6 +128,7 @@ public:
     void setVelDef(std::string s) {veldef=s;}
     void setRaDeSys(std::string s) {radesys=s;}
     void setSpecSys(std::string s) {specsys=s;}
+    void setReference(std::string s) {reference=s;}
 
     void Warning(std::string s) {if (warning) std::cout << s << std::endl;}
     void addKey(std::string s) {keys.push_back(s);}
@@ -186,6 +188,7 @@ private:
     std::string radesys;            ///< System for spatial axes.
     std::string specsys;            ///< System for spectral axes.
     std::string specUnits;          ///< The units of the spectral dimension
+    std::string reference;          ///< A string holding a reference
     double  specConv;               ///< Conversion factor betweeb spectralUnits and pixtoWCS output. 
     std::vector<std::string> keys;  ///< Whole header as strings.
 

@@ -255,6 +255,7 @@ void Image2D<Type>::copyHeader (Header &h) {
         head.setFreq0(h.Freq0());
         head.setRaDeSys(h.RaDeSys());
         head.setSpecSys(h.SpecSys());
+        head.setReference(h.Reference());
     }
 }
 
