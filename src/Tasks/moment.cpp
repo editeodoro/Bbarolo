@@ -20,6 +20,7 @@
  Correspondence concerning BBarolo may be directed to:
     Internet email: enrico.diteodoro@gmail.com
 -----------------------------------------------------------------------*/
+#include <Utilities/fatal.hh>
 #include <iostream>
 #include <cfloat>
 #include <vector>
@@ -125,8 +126,7 @@ void MomentMap<T>::HIMassDensityMap (bool msk) {
         storedtype = 3;
     }
     else {
-        std::cerr << "MOMENT MAPS ERROR: Input datacube must be in JY/BEAM or K.\n";
-        std::terminate();
+        BBAROLO_FATAL_MSG("MOMENT MAPS ERROR: Input datacube must be in JY/BEAM or K.\n");
     }
 }
 
@@ -139,8 +139,7 @@ void MomentMap<T>::storeMap(bool msk, int whichmap, std::string map_type) {
     
     if (!this->arrayAllocated) {
         std::cout << "MOMENT MAPS error: ";
-        std::cout << "Array not allocated. Call 'input' first!!\n";
-        std::terminate();
+        BBAROLO_FATAL_MSG("Array not allocated. Call 'input' first!!\n");
     }
         
     if (!(this->headDefined=setHead(whichmap)) && in->pars().isVerbose()) {
@@ -306,8 +305,7 @@ void MomentMap<T>::RMSMap (bool msk, float sncut, float level) {
 
     if (!this->arrayAllocated) {
         std::cout << "MOMENT MAPS error: ";
-        std::cout << "Array not allocated. Call 'input' first!!\n";
-        std::terminate();
+        BBAROLO_FATAL_MSG("Array not allocated. Call 'input' first!!\n");
     }
         
     if (!(this->headDefined=setHead(3))) {
@@ -329,7 +327,7 @@ void MomentMap<T>::RMSMap (bool msk, float sncut, float level) {
 {
     bar.init(" Computing RMS map... ",xs*ys);
 #pragma omp for
-    for (size_t xy=0; xy<xs*ys; xy++) {
+    for (long long xy=0; xy<(long long)(xs*ys); xy++) {
         bar.update(xy+1);
         
         if (msk) {    // Calculating RMS map with previous knowledge of a mask

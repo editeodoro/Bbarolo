@@ -986,7 +986,7 @@ void SpectralSmooth3D<T>::smooth(T *inarray, size_t xsize, size_t ysize, size_t 
     arrayAllocated = true;
 
 #pragma omp parallel for num_threads(nthreads)
-    for (size_t i=0; i<xsize*ysize; i++) {
+    for (long long i=0; i<(long long)(xsize*ysize); i++) {
         T *spec = new T[zsize];
         for (size_t z=0; z<zsize; z++) spec[z] = inarray[i+z*ysize*xsize];
         T* specsmooth = Smooth1D<T>(spec,zsize,windowtype,windowsize);

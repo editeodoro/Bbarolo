@@ -21,6 +21,7 @@
     Internet email: enrico.diteodoro@gmail.com
 -----------------------------------------------------------------------*/
 
+#include <memory>
 #include <iostream>
 #include <iomanip>
 #include <cstring>
@@ -48,10 +49,10 @@ Header::Header () {
     veldef = "auto";
     pointAllocated = false;
     warning = true;
-    wcs = new struct wcsprm;
-    wcs->flag=-1;
+    wcs = nullptr;
+    nwcs = 0;
+    allocWCS();
     wcsIsGood=false;
-    nwcs=0;
     specConv=1;
 }
 
@@ -68,12 +69,69 @@ Header::~Header () {
     }
     
     keys.clear();
-    wcsvfree(&nwcs,&wcs);
+    freeWCS();
+}
+
+
+void Header::allocWCS() {
+    // wcslib releases wcsprm arrays with free(): always allocate with calloc.
+    wcs = static_cast<struct wcsprm*>(calloc(1, sizeof(struct wcsprm)));
+    wcs->flag = -1;
+    nwcs = 1;
+}
+
+
+void Header::freeWCS() {
+    if (wcs) {
+        int n = nwcs > 0 ? nwcs : 1;
+        wcsvfree(&n, &wcs);
+    }
+    wcs = nullptr;
+    nwcs = 0;
+}
+
+
+void Header::setCrota(double val) {
+    crota = val;
+}
+
+
+bool Header::saveWCSStruct(const struct wcsprm *wcsin) {
+    // Replace this header's WCS with a deep copy of wcsin.
+    if (!wcsin) return false;
+    freeWCS();
+    allocWCS();
+    int status = wcssub(1, wcsin, 0x0, 0x0, wcs);
+    if (!status) status = wcsset(wcs);
+    if (status) {
+        std::cerr << "BBarolo WARNING: unable to copy the WCS structure (wcslib status "
+                  << status << ").\n";
+        wcsIsGood = false;
+        return false;
+    }
+    wcsIsGood = (wcs->lng!=-1) && (wcs->lat!=-1);
+
+    // Spectral type from CTYPE3 and CUNIT3 (set before), as when the header is
+    // read from a FITS file: the header of an application is filled with setters.
+    if (numAxes>2) {
+        std::string ct2 = makelower(ctype[2]), cu2 = makelower(cunit[2]);
+        size_t f = std::string::npos;
+        if (ct2.find("wav")!=f  || cu2.find("um")!=f || cu2.find("nm")!=f ||
+            cu2.find("ang")!=f  || cu2.find("micr")!=f) sptype="wave";
+        else if (ct2.find("freq")!=f || cu2.find("hz")!=f) sptype="freq";
+        else if (ct2.find("vopt")!=f || ct2.find("felo")!=f) sptype="velo-opt";
+        else if (ct2.find("vel")!=f  || ct2.find("vrad")!=f || cu2.find("m/s")!=f) sptype="velo-radio";
+        else sptype="unknown";
+    }
+    return true;
 }
 
 
 Header::Header(const Header& h) {
     
+    pointAllocated = false;
+    wcs = nullptr;
+    nwcs = 0;
     operator=(h);
 }
 
@@ -144,13 +202,12 @@ Header& Header::operator=(const Header& h) {
 //    this->wcs = h.wcs;
 #pragma omp critical (wcs_header)
 {
-    wcsvfree(&nwcs,&wcs);
-    this->wcs = new struct wcsprm;
-    this->wcs->flag = -1;
-    wcsini(true, h.wcs->naxis, this->wcs);
-    wcscopy(true, h.wcs, this->wcs);
-    wcsset(this->wcs);
-    this->nwcs      = h.nwcs;
+    freeWCS();
+    allocWCS();
+    if (h.wcs && h.wcs->flag != -1) {
+        wcssub(1, h.wcs, 0x0, 0x0, this->wcs);
+        wcsset(this->wcs);
+    }
     this->wcsIsGood = h.wcsIsGood;
 }
 
@@ -600,16 +657,22 @@ bool Header::header_read (std::string fname) {
     status = 0;
     fits_hdr2str(fptr, noComments, NULL, nExc, &hdr, &nkeys, &status);
 
-    status = wcsini(true, numAxes, wcs);
+    freeWCS();
 
     int relax=1; // for wcspih -- admit all recognised informal WCS extensions
     int ctrl=2;  // for wcspih -- report each rejected card and its reason for rejection
     int nreject;
     // Parse the FITS header to fill in the wcsprm structure
     status=wcspih(hdr, nkeys, relax, ctrl, &nreject, &nwcs, &wcs);
+    fits_free_memory(hdr, &status);
+    status = 0;
 
-    // Here, I am always just loading 1 wcs structure, so overriding nwcs.
-    nwcs = 1;
+    // Only the primary WCS (wcs[0]) is used. All nwcs structs are freed in freeWCS().
+    if (nwcs < 1 || !wcs) {
+        freeWCS();
+        allocWCS();
+        wcsini(true, numAxes, wcs);
+    }
 
     int stat[NWCSFIX];
     // Applies all necessary corrections to the wcsprm structure
@@ -818,7 +881,7 @@ int Header::wcsToPix(const double *world, double *pix, size_t npts) {
     if (status==9 && stat[0]==3) status=0;
     if(status>0){
         std::cerr << "\nCannot convert to wcs. WCS error code = " << status
-                  << ": stat="<<stat[0] << " : " << wcs_errmsg[status] << std::endl;
+                  << ": stat="<<stat[0] << " : " << wcsStatusMessage(status) << std::endl;
     }
     else{
         // correct from 1-indexed to 0-indexed pixel array
@@ -879,7 +942,7 @@ int Header::pixToWCS(const double *pix, double *world, size_t npts) {
 
     if(status>0){
         std::cerr << "\nCannot convert to wcs. WCS error code = " << status
-                  << ": stat="<<stat[0] << " : " << wcs_errmsg[status] << std::endl;
+                  << ": stat="<<stat[0] << " : " << wcsStatusMessage(status) << std::endl;
     }
     else {
         // return just the spatial/velocity information, keeping the
@@ -908,7 +971,7 @@ double Header::getZphys(double z, bool convert) {
     // in physical units (same units as the spectral axis). If convert=false, return the units of WCSLIB.
     // If bad WCS or if errors in WCS retrieving, no error is thrown, just return input value
     
-    double pix[numAxes] , world[numAxes];
+    std::unique_ptr<double[]> pix_buf = std::make_unique<double[]>(numAxes); double *pix = pix_buf.get(); std::unique_ptr<double[]> world_buf = std::make_unique<double[]>(numAxes); double *world = world_buf.get();
     for (int i=0; i<numAxes; i++) pix[i]=world[i]=0;
     pix[wcs->spec] = z;
     
@@ -929,7 +992,7 @@ double Header::getZgrid(double specvalue, bool convert) {
     // to channel value (0-indexed). If convert=false, return the units of WCSLIB.
     // If bad WCS or if errors in WCS retrieving, no error is thrown, just return input value
     
-    double pix[numAxes] , world[numAxes];
+    std::unique_ptr<double[]> pix_buf = std::make_unique<double[]>(numAxes); double *pix = pix_buf.get(); std::unique_ptr<double[]> world_buf = std::make_unique<double[]>(numAxes); double *world = world_buf.get();
     for (int i=0; i<numAxes; i++) pix[i]=world[i]=0;
     
     world[wcs->spec] = specvalue;
@@ -971,7 +1034,7 @@ bool Header::checkHeader() {
     }
     
     // Checking that the values of CRPIX3 is not far off for spectral axis with varying v_delta
-    if (sptype=="velo-opt" and numAxes>2) {
+    if (sptype=="velo-opt" && numAxes>2) {
         if (crpix[2]<-50 || crpix[2]>dimAxes[2]+50) {
             Warning("HEADER CHECK: CRPIX3 is very outside the channel range and CDELT3 is not constant.");
             Warning("              This may create issues when building up a kinematical model.");

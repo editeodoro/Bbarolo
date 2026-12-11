@@ -21,6 +21,10 @@
     Internet email: enrico.diteodoro@gmail.com
 -----------------------------------------------------------------------*/
 
+#include <atomic>
+#include <exception>
+#include <memory>
+#include <Utilities/fatal.hh>
 #include <iostream>
 #include <iomanip>
 #include <algorithm>
@@ -191,8 +195,7 @@ Galfit<T>::Galfit(Cube<T> *c) {
     bool fromfile = false;
     Rings<T> *inR = readRings<T>(par,c->Head(),&fromfile);
     if (inR->nr==0) {
-        std::cerr << "\n 3DFIT ERROR: The number of radii must be > 0! " << std::endl;
-        std::terminate();
+        BBAROLO_FATAL_MSG("\n 3DFIT ERROR: The number of radii must be > 0! ");
     }
     
     if (distance==-1) distance = VeltoDist(fabs(inr->vsys[0]));
@@ -331,13 +334,11 @@ void Galfit<T>::setup (Cube<T> *c, Rings<T> *inrings, GALFIT_PAR *p) {
     for (int ir=0; ir<inr->nr; ir++) {
         if (ir!=0) {
             if (inr->radii[ir]<=inr->radii[ir-1]) {
-                std::cerr  << "3DFIT ERROR: Radii not in increasing order.\n";
-                std::terminate();
+                BBAROLO_FATAL_MSG("3DFIT ERROR: Radii not in increasing order.\n");
             }
         }
         if (inr->radii[ir]<0) {
-            std::cerr << "3DFIT ERROR: Negative radius!!!\n";
-            std::terminate();
+            BBAROLO_FATAL_MSG("3DFIT ERROR: Negative radius!!!\n");
         }
     }
     
@@ -467,7 +468,7 @@ void Galfit<T>::galfit() {
     }
     
     T ***errors = allocate_3D<T>(inr->nr,2,nfree);
-    bool fitok[inr->nr];
+    std::unique_ptr<bool[]> fitok_buf = std::make_unique<bool[]>(inr->nr); bool *fitok = fitok_buf.get();
     for (int i=0; i<inr->nr; i++) fitok[i]=false;
 
     // Selecting the normalization function for current step
@@ -527,11 +528,18 @@ void Galfit<T>::fit_straight(T ***errors, bool *fitok, std::ostream &fout) {
     int start_rad = par.STARTRAD<inr->nr ? par.STARTRAD : 0;
     int nthreads = in->pars().getThreads();
 
+    ringsDone = 0;
+    std::exception_ptr loopError = nullptr;
+    std::atomic<bool> loopFailed(false);
 #pragma omp parallel for num_threads(nthreads) schedule(dynamic)
     for (int ir=start_rad; ir<inr->nr; ir++) {
 
+        if (isAborted() || loopFailed) continue;
+        // An exception must not leave the parallel region (std::terminate):
+        // the first one is kept and rethrown after the loop.
+        try {
         T minimum=0;
-        T pmin[nfree];
+        std::unique_ptr<T[]> pmin_buf = std::make_unique<T[]>(nfree); T *pmin = pmin_buf.get();
 
         if (verb && nthreads==1) {
             time_t t = time(NULL);
@@ -632,7 +640,17 @@ void Galfit<T>::fit_straight(T ***errors, bool *fitok, std::ostream &fout) {
         writeRing(fout,outr,ir,toKpc,nfree,par.flagERRORS,errors,par.flagBADOUT,fitok[ir]);
 
         delete dring;
+        reportRingDone(inr->nr-start_rad);
+            }
+        catch (...) {
+#pragma omp critical (galfit_fit_straight_error)
+            {
+                if (!loopError) loopError = std::current_exception();
+                loopFailed = true;
+            }
+        }
     }
+    if (loopError) std::rethrow_exception(loopError);
 }
 template void Galfit<float>::fit_straight(float ***errors, bool *fitok, std::ostream &fout);
 template void Galfit<double>::fit_straight(double ***errors, bool *fitok, std::ostream &fout);
@@ -644,10 +662,12 @@ void Galfit<T>::fit_reverse(T ***errors, bool *fitok, std::ostream &fout) {
     double toKpc = KpcPerArc(distance);
     int start_rad = par.STARTRAD<inr->nr ? par.STARTRAD : 0;
 
+    ringsDone = 0;
     for (int ir=inr->nr-1; ir>=start_rad; ir--) {
 
+        if (isAborted()) break;
         T minimum=0;
-        T pmin[nfree];
+        std::unique_ptr<T[]> pmin_buf = std::make_unique<T[]>(nfree); T *pmin = pmin_buf.get();
 
         if (verb) {
             time_t t = time(NULL);
@@ -749,6 +769,7 @@ void Galfit<T>::fit_reverse(T ***errors, bool *fitok, std::ostream &fout) {
         writeRing(fout,outr,ir,toKpc,nfree,par.flagERRORS,errors,par.flagBADOUT,fitok[ir]);
 
         delete dring;
+        reportRingDone(inr->nr-start_rad);
     }
 }
 template void Galfit<float>::fit_reverse(float ***errors, bool *fitok, std::ostream &fout);
@@ -889,10 +910,10 @@ bool Galfit<T>::regularizeParams(std::vector<T> x, std::vector<T> y, std::vector
             xx.erase(xx.begin()+std::distance(yy.begin(), where));
         }
 
-        bool mp[rtype];
+        std::unique_ptr<bool[]> mp_buf = std::make_unique<bool[]>(rtype); bool *mp = mp_buf.get();
         for (int i=0; i<rtype;i++) mp[i] = true;
         std::vector<T> ww(n,1);
-        T coeff[rtype], coefferr[rtype];
+        std::unique_ptr<T[]> coeff_buf = std::make_unique<T[]>(rtype); T *coeff = coeff_buf.get(); std::unique_ptr<T[]> coefferr_buf = std::make_unique<T[]>(rtype); T *coefferr = coefferr_buf.get();
 
         Lsqfit<T> lsq(&xx[0],1,&yy[0],&ww[0],xx.size(),coeff,coefferr,mp,rtype,&polyn,&polynd);
         if (lsq.fit()<0) {
@@ -959,6 +980,20 @@ template bool Galfit<double>::setCfield();
 
 
 template <class T>
+Model::Galmod<T>* Galfit<T>::getFullModel() {
+
+    // Full field of view; work on a copy of the output rings because
+    // getModel(..., finalModel=true) moves the innermost/outermost radii.
+    int bhi[2] = {in->DimX(), in->DimY()};
+    int blo[2] = {0, 0};
+    Rings<T> rings = *outr;
+    return getModel(&rings, bhi, blo, nullptr, true);
+}
+template Model::Galmod<float>* Galfit<float>::getFullModel();
+template Model::Galmod<double>* Galfit<double>::getFullModel();
+
+
+template <class T>
 Model::Galmod<T>* Galfit<T>::getModel(Rings<T> *dr, int* bhi, int* blo, Model::Galmod<T> *modsoFar, bool finalModel) {
 
     if (finalModel) {
@@ -975,7 +1010,14 @@ Model::Galmod<T>* Galfit<T>::getModel(Rings<T> *dr, int* bhi, int* blo, Model::G
     // It's better to have EMPTY=true when 3DFIT (otherwise it lowers the VROT and increase VDISP)
     Model::Galmod<T> *mod = new Model::Galmod<T>;
     mod->input(in,bhi,blo,dr);
+    // Progress of the final model: the rings, then the convolution
+    const bool reportProgress = finalModel && progressCallback;
+    if (reportProgress) {
+        std::function<void(int,int)> cb = progressCallback;
+        mod->setProgressCallback([cb](int done, int total) {cb(done, total+1);});
+    }
     mod->calculate();
+    if (reportProgress) progressCallback(dr->nr, dr->nr+1);
     
     // Adding up the "sofar" model, if requested
     T *modp = mod->Out()->Array();
@@ -988,6 +1030,7 @@ Model::Galmod<T>* Galfit<T>::getModel(Rings<T> *dr, int* bhi, int* blo, Model::G
         if (in->pars().getflagFFT()) Convolve_fft(modp, bsize);
         else Convolve(modp, bsize);
     }
+    if (reportProgress) progressCallback(dr->nr+1, dr->nr+1);
 
     return mod;
 
@@ -1048,8 +1091,7 @@ void Galfit<T>::setFree() {
     int nfixed=0;
     for (int i=0; i<MAXPAR; i++) nfixed += (1-mpar[i]);
     if (nfixed == MAXPAR) {
-        std::cerr << " 3DFIT ERROR: NO free parameters!\n";
-        std::terminate();
+        BBAROLO_FATAL_MSG(" 3DFIT ERROR: NO free parameters!\n");
     }
     nfree = MAXPAR-nfixed;
     
@@ -1072,8 +1114,8 @@ bool Galfit<T>::AsymmetricDrift(T *rad, T *densprof, T *dispprof, T *rotcur, T *
 
     // Fitting dispersion squared with a polynomial function
     int npar1 = in->pars().getParGF().ADRIFTPOL1 + 1;
-    T cdisp[npar1], cdisperr[npar1], ww[nn];
-    bool mp[npar1];
+    std::unique_ptr<T[]> cdisp_buf = std::make_unique<T[]>(npar1); T *cdisp = cdisp_buf.get(); std::unique_ptr<T[]> cdisperr_buf = std::make_unique<T[]>(npar1); T *cdisperr = cdisperr_buf.get(); std::unique_ptr<T[]> ww_buf = std::make_unique<T[]>(nn); T *ww = ww_buf.get();
+    std::unique_ptr<bool[]> mp_buf = std::make_unique<bool[]>(npar1); bool *mp = mp_buf.get();
     T *disp2 = new T[nn];
     if (npar1>0) { // If ADRIFTPOL1<0, just use the dispersion profile
         if (npar1>=nn) npar1 = nn-1;
@@ -1094,8 +1136,8 @@ bool Galfit<T>::AsymmetricDrift(T *rad, T *densprof, T *dispprof, T *rotcur, T *
     T *SigmaFO = new T[nn];
     int npar2 = in->pars().getParGF().ADRIFTPOL2 + 1;
     if (npar2>=nn) npar2 = nn-1;
-    T cfun[npar2], cfunerr[npar2];
-    bool mpp[npar2];
+    std::unique_ptr<T[]> cfun_buf = std::make_unique<T[]>(npar2); T *cfun = cfun_buf.get(); std::unique_ptr<T[]> cfunerr_buf = std::make_unique<T[]>(npar2); T *cfunerr = cfunerr_buf.get();
+    std::unique_ptr<bool[]> mpp_buf = std::make_unique<bool[]>(npar2); bool *mpp = mpp_buf.get();
     for (int i=0; i<npar2; i++) mpp[i] = true;
     for (int i=0; i<nn; i++) {
         SigmaFO[i] = densprof[i]*cos(inc[i]*M_PI/180.);

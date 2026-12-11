@@ -227,7 +227,7 @@ bool GalWind<T>::compute_cylindrical() {
     
 #pragma omp for schedule(dynamic)
     // Start main loop
-    for (size_t k=1; k<(par.NTOT+1); k++){
+    for (long long k=1; k<(long long)(par.NTOT+1); k++){
         bar.update(k);
 
         // Assign distribution and kinematics to cylinder k
